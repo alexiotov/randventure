@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111827">
+<title>Adventure</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<style>
+  :root { --bg:#111827; --panel:rgba(17,24,39,.94); --text:#f9fafb; --muted:#9ca3af; --accent:#f59e0b; --good:#22c55e; --half:#38bdf8; --bad:#ef4444; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow:hidden; }
+  #map { position:fixed; inset:0; }
+  .top { position:fixed; top:0; left:0; right:0; z-index:1000; padding:calc(env(safe-area-inset-top) + 8px) 12px 8px; display:flex; gap:8px; align-items:center; pointer-events:none; }
+  .chip { pointer-events:auto; background:var(--panel); border-radius:14px; padding:8px 12px; box-shadow:0 2px 10px rgba(0,0,0,.35); }
+  .score { font-size:22px; font-weight:700; }
+  .score small { display:block; font-size:12px; font-weight:400; color:var(--muted); }
+  .spacer { flex:1; }
+  .iconbtn { pointer-events:auto; width:48px; height:48px; border-radius:14px; border:0; background:var(--panel); color:var(--text); font-size:22px; box-shadow:0 2px 10px rgba(0,0,0,.35); }
+  .panel { position:fixed; left:0; right:0; bottom:0; z-index:1000; background:var(--panel); border-radius:18px 18px 0 0; padding:14px 14px calc(env(safe-area-inset-bottom) + 14px); box-shadow:0 -2px 14px rgba(0,0,0,.4); }
+  .readout { display:flex; align-items:center; gap:14px; }
+  .arrow { width:56px; height:56px; flex:none; border-radius:50%; background:#1f2937; display:grid; place-items:center; font-size:30px; color:var(--accent); transition:transform .3s; }
+  .dist { font-size:32px; font-weight:800; letter-spacing:-.5px; }
+  .sub { color:var(--muted); font-size:14px; }
+  .msg { margin:10px 0 0; font-size:15px; }
+  .msg.good { color:var(--good); } .msg.half { color:var(--half); } .msg.bad { color:var(--bad); }
+  .row { display:flex; gap:8px; margin-top:12px; }
+  .btn { flex:1; min-height:52px; border:0; border-radius:14px; font-size:17px; font-weight:700; background:#374151; color:var(--text); }
+  .btn.primary { background:var(--accent); color:#111; }
+  .btn.half { background:var(--half); color:#111; }
+  .btn:disabled { opacity:.4; }
+  .btn.hidden { display:none; }
+  .sheet { position:fixed; inset:0; z-index:2000; background:rgba(0,0,0,.6); display:none; align-items:flex-end; }
+  .sheet.open { display:flex; }
+  .sheet .card { width:100%; max-height:85%; overflow:auto; background:var(--bg); border-radius:18px 18px 0 0; padding:18px 16px calc(env(safe-area-inset-bottom) + 18px); }
+  .sheet h2 { margin:0 0 10px; font-size:20px; }
+  .sheet p, .sheet li { color:#d1d5db; font-size:15px; }
+  .sheet ul { padding-left:18px; }
+  .hist { list-style:none; padding:0; margin:0; }
+  .hist li { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #1f2937; }
+  .toast { position:fixed; left:50%; top:40%; transform:translate(-50%,-50%) scale(.8); z-index:3000; background:var(--good); color:#111; font-size:28px; font-weight:800; padding:18px 26px; border-radius:20px; opacity:0; transition:all .35s; pointer-events:none; text-align:center; }
+  .toast.show { opacity:1; transform:translate(-50%,-50%) scale(1); }
+  .me-dot { width:18px; height:18px; border-radius:50%; background:#3b82f6; border:3px solid #fff; box-shadow:0 0 0 2px rgba(59,130,246,.4); }
+  .target-pin { font-size:34px; line-height:34px; text-align:center; filter:drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
+  .leaflet-control-attribution { font-size:10px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="top">
+  <div class="chip score"><span id="score">0</span><small id="found">0 targets found</small></div>
+  <div class="spacer"></div>
+  <button class="iconbtn" id="centerBtn" aria-label="Show me and the target">◎</button>
+  <button class="iconbtn" id="menuBtn" aria-label="Menu">☰</button>
+</div>
+
+<div class="panel">
+  <div class="readout">
+    <div class="arrow" id="arrow">↑</div>
+    <div>
+      <div class="dist" id="dist">…</div>
+      <div class="sub" id="sub">Finding your location</div>
+    </div>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="row">
+    <button class="btn half hidden" id="claimHalfBtn">Take 500 points</button>
+    <button class="btn primary hidden" id="newBtn">New target</button>
+  </div>
+  <div class="row">
+    <button class="btn" id="rerollBtn" disabled>Reroll</button>
+    <button class="btn" id="dirBtn" disabled>Walking route</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheet">
+  <div class="card">
+    <h2>How to play</h2>
+    <ul>
+      <li>A secret spot is picked at random within 2 km of where you are.</li>
+      <li>Get within <b>50 m</b> of it for <b>1000 points</b>. Points are given by themselves when you arrive.</li>
+      <li>Within <b>200 m</b> you can take <b>500 points</b> and end the round, or keep going for the full 1000.</li>
+      <li>You can <b>reroll</b> the spot only when you are within <b>1 km</b> of it (handy when it lands in a river or a fence).</li>
+      <li>Scoring needs a GPS reading accurate to 50 m or better, so play outdoors.</li>
+      <li>Your score and the current spot are saved on this phone.</li>
+    </ul>
+    <h2>Found so far</h2>
+    <ul class="hist" id="hist"></ul>
+    <div class="row">
+      <button class="btn" id="resetBtn">Reset score</button>
+      <button class="btn primary" id="closeBtn">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const RADIUS = 2000, MIN_DIST = 300, FULL_R = 50, HALF_R = 200, REROLL_R = 1000, MAX_ACC = 50;
+  const KEY = 'adventure-v1';
+  const $ = id => document.getElementById(id);
+
+  // ---------- state ----------
+  let st = load() || { score: 0, history: [], target: null };
+  function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } }
+  function save() { localStorage.setItem(KEY, JSON.stringify(st)); }
+
+  // ---------- geo math ----------
+  const R_EARTH = 6371008.8, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+  function distance(a, b) {
+    const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function bearing(a, b) {
+    const y = Math.sin(rad(b.lng - a.lng)) * Math.cos(rad(b.lat));
+    const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lng - a.lng));
+    return (deg(Math.atan2(y, x)) + 360) % 360;
+  }
+  function offset(p, dist, brg) {
+    const d = dist / R_EARTH, t = rad(brg), la = rad(p.lat), lo = rad(p.lng);
+    const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(t));
+    const lo2 = lo + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+    return { lat: deg(la2), lng: ((deg(lo2) + 540) % 360) - 180 };
+  }
+  function randomPoint(center) {
+    // uniform over the ring between MIN_DIST and RADIUS
+    const u = Math.random();
+    const r = Math.sqrt(MIN_DIST ** 2 + u * (RADIUS ** 2 - MIN_DIST ** 2));
+    return offset(center, r, Math.random() * 360);
+  }
+  const compass = b => ['N','NE','E','SE','S','SW','W','NW'][Math.round(b / 45) % 8];
+  const fmt = m => m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 2) + ' km' : Math.round(m) + ' m';
+
+  // ---------- map ----------
+  const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([50.45, 30.52], 13);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(map);
+  const meIcon = L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
+  const tIcon = L.divIcon({ className: '', html: '<div class="target-pin">🚩</div>', iconSize: [34, 34], iconAnchor: [8, 32] });
+  let meMarker = null, accCircle = null, tLayer = L.layerGroup().addTo(map), firstFix = true;
+
+  function drawTarget() {
+    tLayer.clearLayers();
+    const t = st.target; if (!t) return;
+    const c = [t.lat, t.lng];
+    L.circle(c, { radius: REROLL_R, color: '#9ca3af', weight: 1.5, dashArray: '6 8', fill: false, interactive: false }).addTo(tLayer);
+    L.circle(c, { radius: HALF_R, color: '#38bdf8', weight: 2, fillOpacity: .08, interactive: false }).addTo(tLayer);
+    L.circle(c, { radius: FULL_R, color: '#22c55e', weight: 2, fillOpacity: .25, interactive: false }).addTo(tLayer);
+    L.marker(c, { icon: tIcon, interactive: false }).addTo(tLayer);
+  }
+  function fitBoth() {
+    if (!me && !st.target) return;
+    const pts = [];
+    if (me) pts.push([me.lat, me.lng]);
+    if (st.target) pts.push([st.target.lat, st.target.lng]);
+    if (pts.length === 1) map.setView(pts[0], 16);
+    else map.fitBounds(pts, { paddingTopLeft: [50, 90], paddingBottomRight: [50, 270], maxZoom: 17 });
+  }
+
+  // ---------- game ----------
+  let me = null; // {lat, lng, acc}
+  function newTarget() {
+    if (!me) return;
+    st.target = { ...randomPoint(me), created: Date.now(), done: false, rerolls: 0 };
+    save(); drawTarget(); fitBoth(); update();
+  }
+  function reroll() {
+    if (!me || !st.target || st.target.done) return;
+    if (distance(me, st.target) > REROLL_R) return;
+    const n = (st.target.rerolls || 0) + 1;
+    st.target = { ...randomPoint(me), created: Date.now(), done: false, rerolls: n };
+    save(); drawTarget(); fitBoth(); update();
+  }
+  function award(points) {
+    const t = st.target; if (!t || t.done) return;
+    t.done = true; t.points = points;
+    st.score += points;
+    st.history.unshift({ points, at: Date.now(), ms: Date.now() - t.created });
+    st.history = st.history.slice(0, 100);
+    save();
+    toast(points === 1000 ? '🎉 +1000' : '👍 +500');
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    update();
+  }
+  function toast(text) {
+    const el = $('toast'); el.textContent = text; el.classList.add('show');
+    setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
+  function update() {
+    $('score').textContent = st.score.toLocaleString();
+    const found = st.history.length;
+    $('found').textContent = found + (found === 1 ? ' target found' : ' targets found');
+    const msg = $('msg'), t = st.target;
+    msg.className = 'msg';
+    $('claimHalfBtn').classList.add('hidden');
+    $('newBtn').classList.add('hidden');
+    $('dirBtn').disabled = !t;
+    if (!me) { $('rerollBtn').disabled = true; return; }
+    if (!t) { $('dist').textContent = '…'; $('sub').textContent = 'Picking a spot'; return; }
+
+    const d = distance(me, t), b = bearing(me, t);
+    $('dist').textContent = fmt(d);
+    $('arrow').style.transform = 'rotate(' + b + 'deg)';
+    $('sub').textContent = compass(b) + ' · GPS ±' + Math.round(me.acc) + ' m';
+
+    if (t.done) {
+      msg.textContent = 'You scored ' + t.points + ' points on this one. Ready for the next?';
+      msg.classList.add('good');
+      $('newBtn').classList.remove('hidden');
+      $('rerollBtn').disabled = true;
+      return;
+    }
+    const goodGps = me.acc <= MAX_ACC;
+    if (d <= FULL_R && goodGps) { award(1000); return; }
+    if (d <= HALF_R) {
+      if (goodGps) {
+        msg.textContent = 'Within 200 m. Take 500 now, or get within 50 m for 1000.';
+        msg.classList.add('half');
+        $('claimHalfBtn').classList.remove('hidden');
+      } else {
+        msg.textContent = 'Close, but GPS is only ±' + Math.round(me.acc) + ' m. Step into the open to score.';
+        msg.classList.add('bad');
+      }
+    } else if (d <= REROLL_R) {
+      msg.textContent = 'Inside the 1 km ring, so you can reroll if the spot is out of reach.';
+    } else {
+      msg.textContent = 'Reroll unlocks within 1 km of the flag (' + fmt(d - REROLL_R) + ' to go).';
+    }
+    $('rerollBtn').disabled = d > REROLL_R;
+  }
+
+  // ---------- location ----------
+  function onPos(p) {
+    me = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy || 999 };
+    const ll = [me.lat, me.lng];
+    if (!meMarker) {
+      accCircle = L.circle(ll, { radius: me.acc, color: '#3b82f6', weight: 1, fillOpacity: .12, interactive: false }).addTo(map);
+      meMarker = L.marker(ll, { icon: meIcon, interactive: false, zIndexOffset: 1000 }).addTo(map);
+    } else { meMarker.setLatLng(ll); accCircle.setLatLng(ll).setRadius(me.acc); }
+    if (!st.target) newTarget();
+    if (firstFix) { firstFix = false; fitBoth(); }
+    update();
+  }
+  function onErr(e) {
+    const msg = $('msg'); msg.className = 'msg bad';
+    if (e.code === 1) {
+      $('sub').textContent = 'Location is off for this page';
+      msg.innerHTML = 'Allow location to play. On iPhone: Settings → Privacy &amp; Security → Location Services → Safari Websites → While Using the App, then reload this page.';
+    } else if (!me) {
+      $('sub').textContent = 'Still looking for GPS';
+      msg.textContent = 'Could not get your location yet (' + (e.message || 'timeout') + '). Keep the page open outdoors.';
+    }
+  }
+  let watchId = null;
+  function startWatch() {
+    if (!('geolocation' in navigator)) { onErr({ code: 0, message: 'this browser has no location' }); return; }
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) startWatch(); });
+
+  // ---------- buttons ----------
+  $('claimHalfBtn').onclick = () => {
+    if (me && st.target && !st.target.done && distance(me, st.target) <= HALF_R && me.acc <= MAX_ACC) award(500);
+  };
+  $('newBtn').onclick = newTarget;
+  $('rerollBtn').onclick = reroll;
+  $('centerBtn').onclick = fitBoth;
+  $('dirBtn').onclick = () => {
+    const t = st.target; if (!t) return;
+    window.location.href = 'https://maps.apple.com/?daddr=' + t.lat.toFixed(6) + ',' + t.lng.toFixed(6) + '&dirflg=w';
+  };
+  $('menuBtn').onclick = () => {
+    const ul = $('hist'); ul.innerHTML = '';
+    if (!st.history.length) { const li = document.createElement('li'); li.textContent = 'Nothing yet. Go find the flag!'; ul.appendChild(li); }
+    st.history.forEach(h => {
+      const li = document.createElement('li');
+      const a = document.createElement('span'); a.textContent = new Date(h.at).toLocaleDateString() + ' · ' + Math.round(h.ms / 60000) + ' min';
+      const b = document.createElement('b'); b.textContent = '+' + h.points;
+      li.append(a, b); ul.appendChild(li);
+    });
+    $('sheet').classList.add('open');
+  };
+  $('closeBtn').onclick = () => $('sheet').classList.remove('open');
+  $('sheet').onclick = e => { if (e.target.id === 'sheet') $('sheet').classList.remove('open'); };
+  $('resetBtn').onclick = () => {
+    if (!confirm('Reset your score and history? The current flag stays.')) return;
+    st.score = 0; st.history = []; save(); update(); $('sheet').classList.remove('open');
+  };
+
+  drawTarget();
+  if (st.target) map.setView([st.target.lat, st.target.lng], 14);
+  update();
+  startWatch();
+})();
+</script>
+</body>
+</html>
